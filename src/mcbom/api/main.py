@@ -12,6 +12,7 @@ from mcbom.llm.schemas import ExtractedPlan
 from mcbom.core.engine import BomEngine
 from mcbom.core.parser import load_recipes, load_tags
 from mcbom.core.exporter import to_mermaid
+from mcbom.core.instance_discovery import InstanceDiscovery
 
 # TODO(roadmap-api):
 # - Upload endpoint to ingest JEI/RecipeManager dump files and merge into runtime registry.
@@ -131,3 +132,27 @@ async def calculate_bom_direct(req: DirectCalcRequest):
     if req.diagram:
         resp["mermaid"] = to_mermaid(analysis)
     return JSONResponse(resp)
+
+
+@app.get("/instances")
+async def get_minecraft_instances():
+    """Discover and return all available Minecraft instances from various launchers."""
+    print("API: Discovering Minecraft instances...")
+    instances = InstanceDiscovery().discover_instances()
+    
+    # Convert instances to dictionaries for JSON response
+    instances_data = []
+    for instance in instances:
+        instances_data.append({
+            "name": instance.name,
+            "path": instance.path,
+            "launcher": instance.launcher,
+            "version": instance.version,
+            "mod_loader": instance.mod_loader,
+            "mods_count": instance.mods_count,
+        })
+    
+    return JSONResponse({
+        "instances": instances_data,
+        "count": len(instances_data)
+    })
