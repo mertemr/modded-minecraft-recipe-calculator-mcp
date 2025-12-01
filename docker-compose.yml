@@ -1,8 +1,11 @@
-version: "3.9"
+name: minecraft-bom
+
 services:
   api:
-    build: .
-    image: mcp-image:latest
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: mcbom-api:latest
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY}
       - REDIS_URL=redis://redis:6379/0
@@ -11,34 +14,73 @@ services:
       # Map your local instance's minecraft folder to /data/instance (read-only)
       # On Windows, prefer forward slashes in the env var, e.g.
       # MCBOM_INSTANCE_HOST=C:/path/to/your/instance/minecraft
-      - ${MCBOM_INSTANCE_HOST:-./instance}:/data/instance:ro
-      - ./out:/app/out
-      - ./src:/app/src
-    ports: ["8000:8000"] # Changed to 8000 to match uvicorn default
-    depends_on: [redis]
+      - type: bind
+        source: ${MCBOM_INSTANCE_HOST:-./instance}
+        target: /data/instance
+        read_only: true
+    ports:
+      - "${API_PORT:-8000}:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
     command: ["uvicorn", "mcbom.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    restart: unless-stopped
+    networks:
+      - mcbom_network
 
   worker:
-    build: .
-    image: mcp-image:latest
-    # The command to start the celery worker will be defined later.
-    # For now, a placeholder command.
+    build:
+      context: .
+      dockerfile: Dockerfile
     command: ["celery", "-A", "mcbom.worker.tasks", "worker", "--loglevel=info"]
     environment:
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
     volumes:
-      - ${MCBOM_INSTANCE_HOST:-./instance}:/data/instance:ro
-      - ./out:/app/out
-      - ./src:/app/src
-    depends_on: [redis]
+      - type: bind
+        source: ${MCBOM_INSTANCE_HOST:-./instance}
+        target: /data/instance
+        read_only: true
+    depends_on:
+      api:
+        condition: service_started
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - mcbom_network
 
   redis:
-    image: redis:7-alpine
-    ports: ["6379:6379"]
+    image: redis:8.2.1-alpine3.22
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 5
+    hostname: redis
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data:rw
+    networks:
+      - mcbom_network
 
   frontend:
-    image: nginx:alpine
+    image: nginx:1.29.1-alpine3.22
     volumes:
       - ./frontend:/usr/share/nginx/html:ro
-    ports: ["5173:80"]
-    depends_on: [api]
+    ports:
+      - "${FRONTEND_PORT:-8080}:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+    networks:
+      - mcbom_network
+
+volumes:
+  redis-data:
+    driver: local
+
+networks:
+  mcbom_network:
+    driver: bridge

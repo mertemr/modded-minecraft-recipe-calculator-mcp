@@ -1,0 +1,7 @@
+.venv/**
+instance/**
+out/**
+**/__pycache__/
+**/*.py[cod]
+**/*.env
+
