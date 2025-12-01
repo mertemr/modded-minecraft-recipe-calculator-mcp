@@ -1,18 +1,20 @@
 import os
-from fastapi import FastAPI, BackgroundTasks
-from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from celery.result import AsyncResult
+import tomllib
 from typing import Optional
-from mcbom.worker.tasks import calculate_bom_task
-from mcbom.llm.client import extract_targets_from_text
-from mcbom.llm.schemas import ExtractedPlan
+
+from celery.result import AsyncResult
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
 from mcbom.core.engine import BomEngine
-from mcbom.core.parser import load_recipes, load_tags
 from mcbom.core.exporter import to_mermaid
 from mcbom.core.instance_discovery import InstanceDiscovery
+from mcbom.core.parser import load_recipes, load_tags
+from mcbom.llm.client import extract_targets_from_text
+from mcbom.llm.schemas import ExtractedPlan
+from mcbom.worker.tasks import calculate_bom_task
 
 # TODO(roadmap-api):
 # - Upload endpoint to ingest JEI/RecipeManager dump files and merge into runtime registry.
@@ -22,10 +24,13 @@ from mcbom.core.instance_discovery import InstanceDiscovery
 # - Authentication/rate limiting hooks for multi-user deployment.
 
 # --- Application Setup ---
+with open("pyproject.toml", "rb") as f:
+    pyproject = tomllib.load(f)
+
 app = FastAPI(
-    title="MC-BOM API",
-    description="API for calculating Minecraft Bill of Materials.",
-    version="0.2.0-async"
+    title=pyproject["project"]["name"],
+    description=pyproject["project"]["description"],
+    version=pyproject["project"]["version"],
 )
 
 # Allow local UI and other origins
@@ -38,26 +43,34 @@ app.add_middleware(
 )
 
 # Serve minimal static UI from /ui
-app.mount("/ui", StaticFiles(directory="frontend", html=True), name="ui")
+if DEBUG := os.environ.get("DEBUG", "0") == "1":
+    from fastapi.staticfiles import StaticFiles
+
+    app.mount("/ui", StaticFiles(directory="frontend", html=True), name="ui")
+
 
 # --- Data Models ---
 class PlanRequest(BaseModel):
     plan_text: str
     prefer_ns: list[str] = ["ae2", "minecraft"]
 
+
 class BomRequest(BaseModel):
     item_id: str
     quantity: int = 1
     instance_path: str = "instance"
 
+
 class TaskResponse(BaseModel):
     task_id: str
     status: str
+
 
 class ResultResponse(BaseModel):
     task_id: str
     status: str
     result: Optional[dict] = None
+
 
 class DirectCalcRequest(BaseModel):
     """Synchronous calculation request without Celery.
@@ -68,10 +81,12 @@ class DirectCalcRequest(BaseModel):
         instance_path: Base path inside container/host where datapack data resides.
         diagram: Whether to include Mermaid string in the response.
     """
+
     item_id: str
     quantity: int = 1
     instance_path: Optional[str] = None
     diagram: bool = False
+
 
 # --- API Endpoints ---
 @app.post("/plan", response_model=ExtractedPlan)
@@ -94,9 +109,10 @@ async def create_bom_calculation_task(request: BomRequest):
     task = calculate_bom_task.delay(
         item_id=request.item_id,
         quantity=request.quantity,
-        instance_path=request.instance_path
+        instance_path=request.instance_path,
     )
     return TaskResponse(task_id=task.id, status="SUBMITTED")
+
 
 @app.get("/results/{task_id}", response_model=ResultResponse)
 async def get_task_result(task_id: str):
@@ -108,10 +124,11 @@ async def get_task_result(task_id: str):
     response = {
         "task_id": task_id,
         "status": task_result.status,
-        "result": task_result.result if task_result.ready() else None
+        "result": task_result.result if task_result.ready() else None,
     }
 
     return JSONResponse(response)
+
 
 @app.post("/calculate")
 async def calculate_bom_direct(req: DirectCalcRequest):
@@ -120,7 +137,12 @@ async def calculate_bom_direct(req: DirectCalcRequest):
     It reads recipes/tags via parser, runs BomEngine.analyze, and optionally
     returns a Mermaid diagram string.
     """
-    base_path = req.instance_path or os.environ.get("MCBOM_DATA_ROOT", "/data/instance")
+    base_path = req.instance_path or os.environ.get("MCBOM_DATA_ROOT")
+
+    assert base_path, (
+        "Instance path must be provided via request or MCBOM_DATA_ROOT env var"
+    )
+
     print(f"API: /calculate -> {req.quantity}x {req.item_id} using base '{base_path}'")
 
     recipes = load_recipes(base_path)
@@ -139,20 +161,19 @@ async def get_minecraft_instances():
     """Discover and return all available Minecraft instances from various launchers."""
     print("API: Discovering Minecraft instances...")
     instances = InstanceDiscovery().discover_instances()
-    
+
     # Convert instances to dictionaries for JSON response
     instances_data = []
     for instance in instances:
-        instances_data.append({
-            "name": instance.name,
-            "path": instance.path,
-            "launcher": instance.launcher,
-            "version": instance.version,
-            "mod_loader": instance.mod_loader,
-            "mods_count": instance.mods_count,
-        })
-    
-    return JSONResponse({
-        "instances": instances_data,
-        "count": len(instances_data)
-    })
+        instances_data.append(
+            {
+                "name": instance.name,
+                "path": instance.path,
+                "launcher": instance.launcher,
+                "version": instance.version,
+                "mod_loader": instance.mod_loader,
+                "mods_count": instance.mods_count,
+            }
+        )
+
+    return JSONResponse({"instances": instances_data, "count": len(instances_data)})
