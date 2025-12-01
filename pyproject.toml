@@ -12,3 +12,24 @@ dependencies = [
     "redis>=6.4.0",
     "uvicorn>=0.35.0",
 ]
+
+[build-system]
+build-backend = "setuptools.build_meta"
+requires = ["setuptools>=61.0", "wheel"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["mcbom*", "mcbom.*"]
+
+[tool.uv.workspace]
+members = [
+    ".",
+]
+
+[tool.uv.sources]
+minecraft-bom = { workspace = true, editable = true }
+
+[dependency-groups]
+dev = [
+    "minecraft-bom",
+]
